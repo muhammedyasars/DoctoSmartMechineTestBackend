@@ -1,190 +1,161 @@
-const { getConnectionPool, sql } = require('../config/db');
+const { DataTypes, Model } = require('sequelize');
+const { User } = require('./userModel');
 
-// Create tasks table
-const createTasksTable = async () => {
-  try {
-    const pool = await getConnectionPool();
-    
-    const query = `
-      IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'Tasks')
-      BEGIN
-        CREATE TABLE Tasks (
-          id INT PRIMARY KEY IDENTITY(1,1),
-          userId INT NOT NULL,
-          title NVARCHAR(255) NOT NULL,
-          description NVARCHAR(MAX),
-          status NVARCHAR(50) DEFAULT 'pending',
-          priority NVARCHAR(50) DEFAULT 'normal',
-          dueDate DATETIME,
-          createdAt DATETIME DEFAULT GETDATE(),
-          updatedAt DATETIME DEFAULT GETDATE(),
-          FOREIGN KEY (userId) REFERENCES Users(id) ON DELETE CASCADE
-        );
-      END
-    `;
-    
-    await pool.request().query(query);
-    console.log(' Tasks table ready');
-  } catch (error) {
-    console.error(' Error creating tasks table:', error);
-  }
+// Define Task model using Sequelize
+class Task extends Model {}
+
+// Initialize function to be called after sequelize instance is created
+const initializeTaskModel = (sequelize) => {
+  Task.init({
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true
+    },
+    user_id: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: 'users', // Use table name instead of model
+        key: 'id'
+      }
+    },
+    title: {
+      type: DataTypes.STRING(255),
+      allowNull: false,
+      validate: {
+        len: [1, 255]
+      }
+    },
+    description: {
+      type: DataTypes.TEXT
+    },
+    status: {
+      type: DataTypes.ENUM('pending', 'in_progress', 'completed'),
+      defaultValue: 'pending'
+    },
+    priority: {
+      type: DataTypes.ENUM('low', 'normal', 'high'),
+      defaultValue: 'normal'
+    },
+    due_date: {
+      type: DataTypes.DATE
+    }
+  }, {
+    sequelize,
+    modelName: 'Task',
+    tableName: 'tasks',
+    timestamps: true,
+    createdAt: 'created_at',
+    updatedAt: 'updated_at'
+  });
+  
+  return Task;
 };
 
- 
-const createTask = async (userId, title, description, priority, dueDate) => {
+// Define associations function to be called after all models are initialized
+const associateTaskModel = (Task, User) => {
+  Task.belongsTo(User, { foreignKey: 'user_id', as: 'user' });
+  User.hasMany(Task, { foreignKey: 'user_id', as: 'tasks' });
+};
+
+// Helper functions
+const createTask = async (Task, taskData) => {
   try {
-    const pool = await getConnectionPool();
-    
-    const query = `
-      INSERT INTO Tasks (userId, title, description, status, priority, dueDate)
-      VALUES (@userId, @title, @description, @status, @priority, @dueDate);
-      SELECT SCOPE_IDENTITY() as id;
-    `;
-    
-    const result = await pool.request()
-      .input('userId', sql.Int, userId)
-      .input('title', sql.NVarChar(255), title)
-      .input('description', sql.NVarChar(sql.MAX), description || null)
-      .input('status', sql.NVarChar(50), 'pending')
-      .input('priority', sql.NVarChar(50), priority || 'normal')
-      .input('dueDate', sql.DateTime, dueDate || null)
-      .query(query);
-    
-    return { id: result.recordset[0].id };
+    const task = await Task.create(taskData);
+    return task;
   } catch (error) {
     console.error('Error creating task:', error);
     throw error;
   }
 };
 
- 
-const getTaskById = async (id) => {
+const getTaskById = async (Task, id) => {
   try {
-    const pool = await getConnectionPool();
-    
-    const query = `SELECT * FROM Tasks WHERE id = @id`;
-    
-    const result = await pool.request()
-      .input('id', sql.Int, id)
-      .query(query);
-    
-    return result.recordset[0];
+    // We'll need to include User model when calling this function
+    return await Task.findByPk(id);
   } catch (error) {
     console.error('Error getting task:', error);
     throw error;
   }
 };
 
- 
-const getTasksByUserId = async (userId) => {
+const getTasksByUserId = async (Task, userId) => {
   try {
-    const pool = await getConnectionPool();
-    
-    const query = `
-      SELECT * FROM Tasks 
-      WHERE userId = @userId 
-      ORDER BY createdAt DESC
-    `;
-    
-    const result = await pool.request()
-      .input('userId', sql.Int, userId)
-      .query(query);
-    
-    return result.recordset;
+    return await Task.findAll({
+      where: { user_id: userId },
+      order: [['created_at', 'DESC']]
+    });
   } catch (error) {
     console.error('Error getting user tasks:', error);
     throw error;
   }
 };
 
- 
-const getAllTasks = async () => {
+const getAllTasks = async (Task, User) => {
   try {
-    const pool = await getConnectionPool();
-    
-    const query = `
-      SELECT t.*, u.name as userName, u.email as userEmail
-      FROM Tasks t
-      JOIN Users u ON t.userId = u.id
-      ORDER BY t.createdAt DESC
-    `;
-    
-    const result = await pool.request().query(query);
-    
-    return result.recordset;
+    return await Task.findAll({
+      include: [{
+        model: User,
+        as: 'user',
+        attributes: ['name', 'email']
+      }],
+      order: [['created_at', 'DESC']]
+    });
   } catch (error) {
     console.error('Error getting all tasks:', error);
     throw error;
   }
 };
 
- 
-const updateTask = async (id, title, description, status, priority, dueDate) => {
+const updateTask = async (Task, id, updateData) => {
   try {
-    const pool = await getConnectionPool();
+    const [updatedRowsCount, [updatedTask]] = await Task.update(updateData, {
+      where: { id },
+      returning: true,
+      individualHooks: true
+    });
     
-    const query = `
-      UPDATE Tasks 
-      SET title = @title, 
-          description = @description, 
-          status = @status, 
-          priority = @priority, 
-          dueDate = @dueDate,
-          updatedAt = GETDATE()
-      WHERE id = @id
-    `;
+    if (updatedRowsCount === 0) {
+      return null;
+    }
     
-    await pool.request()
-      .input('id', sql.Int, id)
-      .input('title', sql.NVarChar(255), title)
-      .input('description', sql.NVarChar(sql.MAX), description || null)
-      .input('status', sql.NVarChar(50), status)
-      .input('priority', sql.NVarChar(50), priority)
-      .input('dueDate', sql.DateTime, dueDate || null)
-      .query(query);
-    
-    return { success: true };
+    return updatedTask;
   } catch (error) {
     console.error('Error updating task:', error);
     throw error;
   }
 };
 
- 
-const deleteTask = async (id) => {
+const deleteTask = async (Task, id) => {
   try {
-    const pool = await getConnectionPool();
+    const deletedRowsCount = await Task.destroy({
+      where: { id }
+    });
     
-    const query = `DELETE FROM Tasks WHERE id = @id`;
-    
-    await pool.request()
-      .input('id', sql.Int, id)
-      .query(query);
-    
-    return { success: true };
+    return { success: deletedRowsCount > 0 };
   } catch (error) {
     console.error('Error deleting task:', error);
     throw error;
   }
 };
 
- 
-const updateTaskStatus = async (id, status) => {
+const updateTaskStatus = async (Task, id, status) => {
   try {
-    const pool = await getConnectionPool();
+    const [updatedRowsCount, [updatedTask]] = await Task.update(
+      { status },
+      {
+        where: { id },
+        returning: true,
+        individualHooks: true
+      }
+    );
     
-    const query = `
-      UPDATE Tasks 
-      SET status = @status, updatedAt = GETDATE()
-      WHERE id = @id
-    `;
+    if (updatedRowsCount === 0) {
+      return null;
+    }
     
-    await pool.request()
-      .input('id', sql.Int, id)
-      .input('status', sql.NVarChar(50), status)
-      .query(query);
-    
-    return { success: true };
+    return updatedTask;
   } catch (error) {
     console.error('Error updating task status:', error);
     throw error;
@@ -192,7 +163,9 @@ const updateTaskStatus = async (id, status) => {
 };
 
 module.exports = {
-  createTasksTable,
+  Task,
+  initializeTaskModel,
+  associateTaskModel,
   createTask,
   getTaskById,
   getTasksByUserId,

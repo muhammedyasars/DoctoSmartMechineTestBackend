@@ -1,145 +1,128 @@
-const { getConnectionPool, sql } = require('../config/db');
+const { DataTypes, Model } = require('sequelize');
+class User extends Model {}
 
- 
-const createUsersTable = async () => {
-  try {
-    const pool = await getConnectionPool();
-    
-    const query = `
-      IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'Users')
-      BEGIN
-        CREATE TABLE Users (
-          id INT PRIMARY KEY IDENTITY(1,1),
-          name NVARCHAR(100) NOT NULL,
-          email NVARCHAR(255) UNIQUE NOT NULL,
-          password NVARCHAR(255) NOT NULL,
-          role NVARCHAR(50) DEFAULT 'user',
-          createdAt DATETIME DEFAULT GETDATE(),
-          updatedAt DATETIME DEFAULT GETDATE()
-        );
-      END
-    `;
-    
-    await pool.request().query(query);
-    console.log('Users table ready');
-  } catch (error) {
-    console.error(' Error creating users table:', error);
-  }
+const initializeUserModel = (sequelize) => {
+  User.init({
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true
+    },
+    name: {
+      type: DataTypes.STRING(100),
+      allowNull: false,
+      validate: {
+        len: [1, 100]
+      }
+    },
+    email: {
+      type: DataTypes.STRING(255),
+      allowNull: false,
+      unique: true,
+      validate: {
+        isEmail: true,
+        len: [1, 255]
+      }
+    },
+    password: {
+      type: DataTypes.STRING,
+      allowNull: false,
+      validate: {
+        len: [6, 1000]
+      }
+    },
+    role: {
+      type: DataTypes.ENUM('user', 'admin'),
+      defaultValue: 'user'
+    }
+  }, {
+    sequelize,
+    modelName: 'User',
+    tableName: 'users',
+    timestamps: true,
+    createdAt: 'created_at',
+    updatedAt: 'updated_at'
+  });
+  
+  return User;
 };
 
- 
-const registerUser = async (name, email, hashedPassword) => {
+// Helper functions
+const createUser = async (User, userData) => {
   try {
-    const pool = await getConnectionPool();
-    
-    const query = `
-      INSERT INTO Users (name, email, password, role)
-      VALUES (@name, @email, @password, @role);
-      SELECT SCOPE_IDENTITY() as id;
-    `;
-    
-    const result = await pool.request()
-      .input('name', sql.NVarChar(100), name)
-      .input('email', sql.NVarChar(255), email)
-      .input('password', sql.NVarChar(255), hashedPassword)
-      .input('role', sql.NVarChar(50), 'user')
-      .query(query);
-    
-    return result.recordset[0];
+    const user = await User.create(userData);
+    return user;
   } catch (error) {
-    console.error('Error registering user:', error);
+    console.error('Error creating user:', error);
     throw error;
   }
 };
 
- 
-const getUserByEmail = async (email) => {
+const getUserByEmail = async (User, email) => {
   try {
-    const pool = await getConnectionPool();
-    
-    const query = `SELECT * FROM Users WHERE email = @email`;
-    
-    const result = await pool.request()
-      .input('email', sql.NVarChar(255), email)
-      .query(query);
-    
-    return result.recordset[0];
+    return await User.findOne({
+      where: { email: email.toLowerCase() }
+    });
   } catch (error) {
     console.error('Error getting user by email:', error);
     throw error;
   }
 };
 
- 
-const getUserById = async (id) => {
+const getUserById = async (User, id) => {
   try {
-    const pool = await getConnectionPool();
-    
-    const query = `SELECT id, name, email, role, createdAt FROM Users WHERE id = @id`;
-    
-    const result = await pool.request()
-      .input('id', sql.Int, id)
-      .query(query);
-    
-    return result.recordset[0];
+    return await User.findByPk(id, {
+      attributes: { exclude: ['password'] }
+    });
   } catch (error) {
     console.error('Error getting user by ID:', error);
     throw error;
   }
 };
 
- 
-const updateUser = async (id, name, email) => {
+const updateUser = async (User, id, updateData) => {
   try {
-    const pool = await getConnectionPool();
+    const [updatedRowsCount, [updatedUser]] = await User.update(updateData, {
+      where: { id },
+      returning: true,
+      individualHooks: true
+    });
     
-    const query = `
-      UPDATE Users 
-      SET name = @name, email = @email, updatedAt = GETDATE()
-      WHERE id = @id
-    `;
+    if (updatedRowsCount === 0) {
+      return null;
+    }
     
-    await pool.request()
-      .input('id', sql.Int, id)
-      .input('name', sql.NVarChar(100), name)
-      .input('email', sql.NVarChar(255), email)
-      .query(query);
     
-    return { success: true };
+    if (updatedUser && updatedUser.password) {
+      delete updatedUser.dataValues.password;
+    }
+    
+    return updatedUser;
   } catch (error) {
     console.error('Error updating user:', error);
     throw error;
   }
 };
 
- 
-const deleteUser = async (id) => {
+const deleteUser = async (User, id) => {
   try {
-    const pool = await getConnectionPool();
+    const deletedRowsCount = await User.destroy({
+      where: { id }
+    });
     
-    const query = `DELETE FROM Users WHERE id = @id`;
-    
-    await pool.request()
-      .input('id', sql.Int, id)
-      .query(query);
-    
-    return { success: true };
+    return { success: deletedRowsCount > 0 };
   } catch (error) {
     console.error('Error deleting user:', error);
     throw error;
   }
 };
 
- 
-const getAllUsers = async () => {
+const getAllUsers = async (User) => {
   try {
-    const pool = await getConnectionPool();
-    
-    const query = `SELECT id, name, email, role, createdAt FROM Users ORDER BY createdAt DESC`;
-    
-    const result = await pool.request().query(query);
-    
-    return result.recordset;
+    return await User.findAll({
+      attributes: { exclude: ['password'] },
+      order: [['created_at', 'DESC']]
+    });
   } catch (error) {
     console.error('Error getting all users:', error);
     throw error;
@@ -147,8 +130,9 @@ const getAllUsers = async () => {
 };
 
 module.exports = {
-  createUsersTable,
-  registerUser,
+  User,
+  initializeUserModel,
+  createUser,
   getUserByEmail,
   getUserById,
   updateUser,

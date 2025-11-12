@@ -1,57 +1,62 @@
-const sql = require('mssql');
+const { Sequelize } = require('sequelize');
 require('dotenv').config();
 
-// Debug environment variables
-console.log('DB_SERVER:', process.env.DB_SERVER);
-console.log('DB_USER:', process.env.DB_USER);
-console.log('DB_PASSWORD:', process.env.DB_PASSWORD ? '****' : 'NOT SET');
-console.log('DB_NAME:', process.env.DB_NAME);
+// Import models
+const { User, initializeUserModel } = require('../models/userModel');
+const { Task, initializeTaskModel, associateTaskModel } = require('../models/taskModel');
 
-const config = {
-  server: process.env.DB_SERVER,
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME,
-  options: {
-    port: parseInt(process.env.DB_PORT) || 1433,
-    trustServerCertificate: true,
-    trustedConnection: process.env.DB_TRUSTED_CONNECTION === 'true',
-    encrypt: false,
-    enableKeepAlive: true,
-  }
-};
+console.log('DATABASE_URL:', process.env.DATABASE_URL);
 
-let connectionPool = null;
+let sequelize;
+let isConnected = false;
 
-
-const getConnectionPool = async () => {
-  if (connectionPool) {
-    return connectionPool;
+const connectDB = async () => {
+  if (isConnected) {
+    console.log('Using existing PostgreSQL connection');
+    return;
   }
 
   try {
-    console.log('Connecting with config:', {
-      server: config.server,
-      user: config.user,
-      database: config.database
+    // Create Sequelize instance
+    sequelize = new Sequelize(process.env.DATABASE_URL || 'postgres://postgres@localhost:5432/taskmanager', {
+      logging: process.env.NODE_ENV === 'development' ? console.log : false, // Log queries in development
     });
-    connectionPool = new sql.ConnectionPool(config);
-    await connectionPool.connect();
-    console.log(' MS SQL Server Connected Successfully');
-    return connectionPool;
+
+    // Initialize models
+    initializeUserModel(sequelize);
+    initializeTaskModel(sequelize);
+    
+    // Set up associations
+    associateTaskModel(Task, User);
+
+    // Test the connection
+    await sequelize.authenticate();
+    isConnected = true;
+    console.log('✅ PostgreSQL Connected');
+    
+    // Sync models
+    await sequelize.sync({ alter: true });
+    console.log('✅ Database & tables synced');
   } catch (error) {
-    console.error(' Database Connection Error:', error);
-    throw error;
+    console.error('❌ PostgreSQL Connection Error:', error);
+    process.exit(1);
   }
 };
-
 
 const closeConnection = async () => {
-  if (connectionPool) {
-    await connectionPool.close();
-    connectionPool = null;
-    console.log('Database connection closed');
+  if (isConnected && sequelize) {
+    await sequelize.close();
+    isConnected = false;
+    console.log('PostgreSQL connection closed');
   }
 };
 
-module.exports = { getConnectionPool, closeConnection, sql };
+const getSequelize = () => sequelize;
+
+// Export initialized models
+const getModels = () => ({
+  User,
+  Task
+});
+
+module.exports = { connectDB, closeConnection, getSequelize, getModels };

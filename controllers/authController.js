@@ -1,9 +1,12 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
-const { registerUser, getUserByEmail, getUserById, getAllUsers } = require('../models/userModel');
+const { getModels } = require('../config/db');
 
 const register = async (req, res) => {
   try {
+    const { User } = getModels();
+    const { createUser, getUserByEmail } = require('../models/userModel');
+    
     const { name, email, password, confirmPassword } = req.body;
 
     if (!name || !email || !password || !confirmPassword) {
@@ -18,21 +21,27 @@ const register = async (req, res) => {
       return res.status(400).json({ message: 'Password must be at least 6 characters' });
     }
 
-    const existingUser = await getUserByEmail(email);
+    const existingUser = await getUserByEmail(User, email);
     if (existingUser) {
       return res.status(400).json({ message: 'Email already registered' });
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    const result = await registerUser(name, email, hashedPassword);
+    const user = await createUser(User, { name, email, password: hashedPassword });
+    
+    // Remove password from response
+    const userResponse = user.get ? user.get() : user;
+    if (userResponse.password) {
+      delete userResponse.password;
+    }
 
     res.status(201).json({
       message: 'User registered successfully',
       user: {
-        id: result.id,
-        name,
-        email
+        id: user.id,
+        name: user.name,
+        email: user.email
       }
     });
   } catch (error) {
@@ -43,13 +52,16 @@ const register = async (req, res) => {
 
 const login = async (req, res) => {
   try {
+    const { User } = getModels();
+    const { getUserByEmail } = require('../models/userModel');
+    
     const { email, password } = req.body;
 
     if (!email || !password) {
       return res.status(400).json({ message: 'Email and password are required' });
     }
 
-    const user = await getUserByEmail(email);
+    const user = await getUserByEmail(User, email);
     if (!user) {
       return res.status(401).json({ message: 'Invalid credentials' });
     }
@@ -83,9 +95,12 @@ const login = async (req, res) => {
 
 const getCurrentUser = async (req, res) => {
   try {
+    const { User } = getModels();
+    const { getUserById } = require('../models/userModel');
+    
     const userId = req.user.id;
 
-    const user = await getUserById(userId);
+    const user = await getUserById(User, userId);
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
@@ -115,7 +130,10 @@ const verifyToken = async (req, res) => {
 // Add function to get all users (for admin) - renamed to avoid conflict
 const getAllUsersController = async (req, res) => {
   try {
-    const users = await getAllUsers();
+    const { User } = getModels();
+    const { getAllUsers } = require('../models/userModel');
+    
+    const users = await getAllUsers(User);
     
     res.status(200).json({
       message: 'Users retrieved successfully',
